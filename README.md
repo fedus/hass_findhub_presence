@@ -1,3 +1,5 @@
+<img src="custom_components/findhub_presence/brand/icon.png" alt="" width="96" align="right">
+
 # Find Hub BLE Presence
 
 A local Home Assistant integration that detects Google Find Hub Network (FMDN)
