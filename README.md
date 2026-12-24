@@ -161,3 +161,7 @@ preserved during migration where possible.
 - Fix flapping HOME/AWAY with trackers in steady range. An unchanged FMDN frame never re-fires Home Assistant's normal Bluetooth callback, so presence was in practice kept alive only by the 30 s cache check, which only sees the copy from the scanner that currently owns the address. When that scanner missed the tag for 90 s, the tracker went AWAY even if other proxies heard it. Resolved addresses are now watched packet by packet from every scanner (when Home Assistant provides `async_register_advertisement_callback`).
 - Cache fallback interval lowered from 30 s to 10 s.
 - New diagnostics: `last_scanner`, `last_source`, packet counters. The HOME/AWAY log lines now name the scanner, the source and how long the tracker had been silent.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
