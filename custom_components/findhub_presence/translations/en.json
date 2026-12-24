@@ -1,0 +1,40 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Select Find Hub trackers",
+        "description": "Select one or more device_tracker entities from GoogleFindMy-HA. Each selected tracker will get its own local BLE presence sensor.",
+        "data": {
+          "entities": "GoogleFindMy trackers",
+          "timeout": "Absence timeout (seconds)"
+        }
+      }
+    },
+    "error": {
+      "invalid_entities": "One or more selected entities do not expose a google_device_id attribute.",
+      "no_entities": "Select at least one valid GoogleFindMy tracker.",
+      "duplicate_trackers": "The selection contains duplicate Google device IDs."
+    },
+    "abort": {
+      "already_configured": "Find Hub BLE Presence is already configured.",
+      "single_instance_allowed": "Find Hub BLE Presence is already configured. Use Configure to add or remove trackers."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Manage Find Hub trackers",
+        "description": "Choose which GoogleFindMy trackers should have local BLE presence sensors. The absence timeout applies to all selected trackers.",
+        "data": {
+          "entities": "GoogleFindMy trackers",
+          "timeout": "Absence timeout (seconds)"
+        }
+      }
+    },
+    "error": {
+      "invalid_entities": "One or more selected entities do not expose a google_device_id attribute.",
+      "no_entities": "Select at least one valid GoogleFindMy tracker.",
+      "duplicate_trackers": "The selection contains duplicate Google device IDs."
+    }
+  }
+}
