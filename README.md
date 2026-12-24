@@ -162,6 +162,13 @@ preserved during migration where possible.
 - Cache fallback interval lowered from 30 s to 10 s.
 - New diagnostics: `last_scanner`, `last_source`, packet counters. The HOME/AWAY log lines now name the scanner, the source and how long the tracker had been silent.
 
+## Releasing
+
+Releases are created by the `Release` workflow. Bump `version` in
+`custom_components/findhub_presence/manifest.json`, add a `### v<version>`
+section to the changelog above, and push to `main`. The workflow creates the tag
+and the GitHub release with that section as its notes, once per version.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
