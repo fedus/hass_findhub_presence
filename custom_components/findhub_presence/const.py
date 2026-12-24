@@ -1,5 +1,5 @@
 DOMAIN = "findhub_presence"
-PLATFORMS = ["binary_sensor"]
+PLATFORMS = ["binary_sensor", "sensor"]
 CONF_TIMEOUT = "timeout"
 DEFAULT_TIMEOUT = 90
 MIN_TIMEOUT = 15

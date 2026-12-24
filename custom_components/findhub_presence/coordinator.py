@@ -34,6 +34,37 @@ _ATTRIBUTE_REFRESH_INTERVAL = 300
 # this long, and each tracker keeps at most a few.
 _ADDRESS_WATCH_TTL = 300
 _ADDRESS_WATCHES_PER_TRACKER = 4
+# Scanners that delivered a tracker within this window are that tracker's
+# "known scanners". If all of them are disconnected from Home Assistant, the
+# tracker is reported unavailable instead of AWAY: silence from a scanner that
+# is offline says nothing about where the tracker is.
+_SOURCE_MEMORY = 1800
+
+_COUNTER_KEYS = (
+    "advertisements",
+    "service_data_blocks",
+    "feaa_service_data_blocks",
+    "valid_fmdn_frames",
+    "invalid_or_unrecognised_frames",
+    "resolver_no_match",
+    "resolver_matches",
+    "resolver_errors",
+    "resolver_unavailable",
+    "cache_recovery_entries",
+    "cache_recovery_matches",
+    "duplicate_advertisements_skipped",
+    "stale_cache_entries_skipped",
+    "packet_callbacks",
+    "packet_matches",
+    "address_watches",
+)
+DIAGNOSTIC_KEYS = frozenset(_COUNTER_KEYS) | {
+    "last_event",
+    "last_frame_type",
+    "last_payload_length",
+    "packet_watch_supported",
+    "connected_scanners",
+}
 
 
 def _advertisement_timestamp(service_info) -> float:
@@ -92,6 +123,9 @@ class FindHubPresence:
             record["last_source_kind"] = None
             record["last_match_log"] = 0.0
             record["last_write"] = 0.0
+            # source -> monotonic time this scanner last delivered the tracker
+            record["sources"] = {}
+            record["available"] = True
             # False until a fresh, resolved advertisement is seen. The
             # entity's is_on reads this flag, so the published state and the
             # HOME/AWAY log lines can never disagree.
@@ -101,24 +135,7 @@ class FindHubPresence:
         self._unsub_ble = None
         self._unsub_timer = None
         self._unsub_recovery = None
-        self._counts = {
-            "advertisements": 0,
-            "service_data_blocks": 0,
-            "feaa_service_data_blocks": 0,
-            "valid_fmdn_frames": 0,
-            "invalid_or_unrecognised_frames": 0,
-            "resolver_no_match": 0,
-            "resolver_matches": 0,
-            "resolver_errors": 0,
-            "resolver_unavailable": 0,
-            "cache_recovery_entries": 0,
-            "cache_recovery_matches": 0,
-            "duplicate_advertisements_skipped": 0,
-            "stale_cache_entries_skipped": 0,
-            "packet_callbacks": 0,
-            "packet_matches": 0,
-            "address_watches": 0,
-        }
+        self._counts = dict.fromkeys(_COUNTER_KEYS, 0)
         self._last_event = "waiting_for_advertisement"
         self._last_frame_type = None
         self._last_payload_length = None
@@ -133,11 +150,21 @@ class FindHubPresence:
             bluetooth, "async_register_advertisement_callback", None
         )
         self._scanner_by_source = getattr(bluetooth, "async_scanner_by_source", None)
+        # source -> monotonic time from which the scanner has been connected
+        self._scanner_alive_since: dict[str, float] = {}
+        self._diagnostic_entities = []
+        self._last_diagnostic_write = 0.0
 
     # ------------------------------------------------------------------ setup
 
     def add_entity(self, entity):
         self.trackers[entity.google_device_id]["entities"].append(entity)
+
+    def add_diagnostic_entity(self, entity):
+        self._diagnostic_entities.append(entity)
+
+    def tracker_available(self, tracker) -> bool:
+        return tracker["available"]
 
     def start(self):
         """Register a passive listener and start cache-recovery/expiry timers."""
@@ -191,6 +218,7 @@ class FindHubPresence:
             "last_frame_type": self._last_frame_type,
             "last_payload_length": self._last_payload_length,
             "packet_watch_supported": self._register_address_callback is not None,
+            "connected_scanners": len(self._scanner_alive_since),
         }
 
     def _resolver(self):
@@ -214,6 +242,49 @@ class FindHubPresence:
         for entity in tracker["entities"]:
             if getattr(entity, "hass", None) is not None:
                 entity.async_write_ha_state()
+
+    def _write_diagnostics(self, current):
+        self._last_diagnostic_write = current
+        for entity in self._diagnostic_entities:
+            if getattr(entity, "hass", None) is not None:
+                entity.async_write_ha_state()
+
+    def _scanner_connected(self, source) -> bool:
+        """Return True while the scanner for `source` is registered and scanning."""
+        if self._scanner_by_source is None:
+            return True  # cannot tell: never report trackers unavailable
+        try:
+            scanner = self._scanner_by_source(self.hass, source)
+        except Exception:  # pragma: no cover - defensive
+            return True
+        return scanner is not None and getattr(scanner, "scanning", True) is not False
+
+    def _update_scanner_liveness(self, current):
+        known = set()
+        for tracker in self.trackers.values():
+            for source in [s for s, t in tracker["sources"].items() if current - t > _SOURCE_MEMORY]:
+                del tracker["sources"][source]
+            known.update(tracker["sources"])
+        for source in list(self._scanner_alive_since):
+            if source not in known:
+                del self._scanner_alive_since[source]
+        for source in known:
+            if self._scanner_connected(source):
+                self._scanner_alive_since.setdefault(source, current)
+            else:
+                self._scanner_alive_since.pop(source, None)
+
+    def _compute_available(self, tracker, current) -> bool:
+        """A tracker is judged only while one of its known scanners has been
+        connected for at least the tracker's timeout."""
+        if tracker["presence_state"] or not tracker["sources"]:
+            return True
+        timeout = tracker["timeout"]
+        return any(
+            (since := self._scanner_alive_since.get(source)) is not None
+            and current - since >= timeout
+            for source in tracker["sources"]
+        )
 
     def _maximum_timeout(self):
         return max((tracker["timeout"] for tracker in self.trackers.values()), default=0)
@@ -373,6 +444,13 @@ class FindHubPresence:
         tracker["last_rssi"] = getattr(service_info, "rssi", None)
         tracker["last_scanner"] = self._scanner_name(service_info)
         tracker["last_source_kind"] = source_kind
+        source = getattr(service_info, "source", None)
+        if source is not None:
+            source = str(source)
+            tracker["sources"][source] = current
+            # A scanner that just delivered a packet was connected when it heard it.
+            if source not in self._scanner_alive_since:
+                self._scanner_alive_since[source] = min(observed_at, current)
         tracker["counts"]["target_matches"] += 1
         self._last_event = {
             "HA cache": "configured_tracker_cache_match",
@@ -386,6 +464,7 @@ class FindHubPresence:
 
         if not tracker["presence_state"]:
             tracker["presence_state"] = True
+            tracker["available"] = True
             gap = (observed_at - previous_seen) if previous_seen is not None else None
             _LOGGER.info(
                 "Find Hub BLE presence: %s is HOME (RSSI=%s dBm; scanner=%s; "
@@ -518,23 +597,57 @@ class FindHubPresence:
             self._last_diagnostic_log = current
 
         self._expire_address_watches(current)
+        self._update_scanner_liveness(current)
 
         for tracker in self.trackers.values():
-            if not tracker["presence_state"]:
-                continue
+            changed = False
             seen = tracker["last_seen"]
-            if seen is not None and (current - seen) <= tracker["timeout"]:
-                continue
-            tracker["presence_state"] = False
-            _LOGGER.warning(
-                "Find Hub BLE presence: %s is now AWAY (last matched %.1fs ago; "
-                "timeout=%ss; total matches=%d; last RSSI=%s dBm; last scanner=%s; "
-                "last source=%s; watched addresses=%d)",
-                tracker["name"], current - seen if seen is not None else 0.0,
-                tracker["timeout"], tracker["counts"]["target_matches"],
-                tracker["last_rssi"], tracker["last_scanner"],
-                tracker["last_source_kind"],
-                sum(1 for w in self._address_watches.values()
-                    if w["canonical_id"] == tracker["google_device_id"]),
-            )
-            self._write_tracker(tracker, current)
+            if tracker["presence_state"] and not (
+                seen is not None and (current - seen) <= tracker["timeout"]
+            ):
+                tracker["presence_state"] = False
+                changed = True
+                _LOGGER.warning(
+                    "Find Hub BLE presence: %s is now AWAY (last matched %.1fs ago; "
+                    "timeout=%ss; total matches=%d; last RSSI=%s dBm; last scanner=%s; "
+                    "last source=%s; watched addresses=%d)",
+                    tracker["name"], current - seen if seen is not None else 0.0,
+                    tracker["timeout"], tracker["counts"]["target_matches"],
+                    tracker["last_rssi"], tracker["last_scanner"],
+                    tracker["last_source_kind"],
+                    sum(1 for w in self._address_watches.values()
+                        if w["canonical_id"] == tracker["google_device_id"]),
+                )
+
+            available = self._compute_available(tracker, current)
+            if available != tracker["available"]:
+                tracker["available"] = available
+                changed = True
+                if available:
+                    _LOGGER.info(
+                        "Find Hub BLE presence: %s can be judged again (a scanner "
+                        "that heard it has been connected for %ss)",
+                        tracker["name"], tracker["timeout"],
+                    )
+                else:
+                    _LOGGER.warning(
+                        "Find Hub BLE presence: %s is UNAVAILABLE: every scanner "
+                        "that heard it recently is disconnected from Home Assistant",
+                        tracker["name"],
+                    )
+
+            # Also refresh attributes of AWAY/unavailable trackers now and then.
+            if changed or current - tracker["last_write"] >= _ATTRIBUTE_REFRESH_INTERVAL:
+                self._write_tracker(tracker, current)
+
+        if current - self._last_diagnostic_write >= _ATTRIBUTE_REFRESH_INTERVAL:
+            self._write_diagnostics(current)
+
+    def tracker_diagnostics(self, tracker):
+        return {
+            "watched_addresses": sum(
+                1 for w in self._address_watches.values()
+                if w["canonical_id"] == tracker["google_device_id"]
+            ),
+            "recent_scanners": len(tracker["sources"]),
+        }

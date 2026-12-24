@@ -64,7 +64,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 def _remove_orphans(hass: HomeAssistant, entry: ConfigEntry, trackers: list[dict]) -> None:
     """Remove entities and devices of trackers no longer configured."""
     wanted_unique_ids = {_tracker_unique_id(t) for t in trackers}
+    wanted_unique_ids.add(f"{entry.entry_id}_diagnostics")
     wanted_devices = {(DOMAIN, t["google_device_id"]) for t in trackers}
+    wanted_devices.add((DOMAIN, entry.entry_id))
 
     ent_reg = er.async_get(hass)
     for reg_entry in er.async_entries_for_config_entry(ent_reg, entry.entry_id):
