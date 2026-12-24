@@ -35,6 +35,31 @@ _ATTRIBUTE_REFRESH_INTERVAL = 300
 _ADDRESS_WATCH_TTL = 300
 _ADDRESS_WATCHES_PER_TRACKER = 4
 
+_COUNTER_KEYS = (
+    "advertisements",
+    "service_data_blocks",
+    "feaa_service_data_blocks",
+    "valid_fmdn_frames",
+    "invalid_or_unrecognised_frames",
+    "resolver_no_match",
+    "resolver_matches",
+    "resolver_errors",
+    "resolver_unavailable",
+    "cache_recovery_entries",
+    "cache_recovery_matches",
+    "duplicate_advertisements_skipped",
+    "stale_cache_entries_skipped",
+    "packet_callbacks",
+    "packet_matches",
+    "address_watches",
+)
+DIAGNOSTIC_KEYS = frozenset(_COUNTER_KEYS) | {
+    "last_event",
+    "last_frame_type",
+    "last_payload_length",
+    "packet_watch_supported",
+}
+
 
 def _advertisement_timestamp(service_info) -> float:
     """Return the observation time on the monotonic clock.
@@ -101,24 +126,7 @@ class FindHubPresence:
         self._unsub_ble = None
         self._unsub_timer = None
         self._unsub_recovery = None
-        self._counts = {
-            "advertisements": 0,
-            "service_data_blocks": 0,
-            "feaa_service_data_blocks": 0,
-            "valid_fmdn_frames": 0,
-            "invalid_or_unrecognised_frames": 0,
-            "resolver_no_match": 0,
-            "resolver_matches": 0,
-            "resolver_errors": 0,
-            "resolver_unavailable": 0,
-            "cache_recovery_entries": 0,
-            "cache_recovery_matches": 0,
-            "duplicate_advertisements_skipped": 0,
-            "stale_cache_entries_skipped": 0,
-            "packet_callbacks": 0,
-            "packet_matches": 0,
-            "address_watches": 0,
-        }
+        self._counts = dict.fromkeys(_COUNTER_KEYS, 0)
         self._last_event = "waiting_for_advertisement"
         self._last_frame_type = None
         self._last_payload_length = None
@@ -133,11 +141,16 @@ class FindHubPresence:
             bluetooth, "async_register_advertisement_callback", None
         )
         self._scanner_by_source = getattr(bluetooth, "async_scanner_by_source", None)
+        self._diagnostic_entities = []
+        self._last_diagnostic_write = 0.0
 
     # ------------------------------------------------------------------ setup
 
     def add_entity(self, entity):
         self.trackers[entity.google_device_id]["entities"].append(entity)
+
+    def add_diagnostic_entity(self, entity):
+        self._diagnostic_entities.append(entity)
 
     def start(self):
         """Register a passive listener and start cache-recovery/expiry timers."""
@@ -212,6 +225,12 @@ class FindHubPresence:
         """Write state only for entities already added to Home Assistant."""
         tracker["last_write"] = current
         for entity in tracker["entities"]:
+            if getattr(entity, "hass", None) is not None:
+                entity.async_write_ha_state()
+
+    def _write_diagnostics(self, current):
+        self._last_diagnostic_write = current
+        for entity in self._diagnostic_entities:
             if getattr(entity, "hass", None) is not None:
                 entity.async_write_ha_state()
 
@@ -520,21 +539,36 @@ class FindHubPresence:
         self._expire_address_watches(current)
 
         for tracker in self.trackers.values():
-            if not tracker["presence_state"]:
-                continue
+            changed = False
             seen = tracker["last_seen"]
-            if seen is not None and (current - seen) <= tracker["timeout"]:
-                continue
-            tracker["presence_state"] = False
-            _LOGGER.warning(
-                "Find Hub BLE presence: %s is now AWAY (last matched %.1fs ago; "
-                "timeout=%ss; total matches=%d; last RSSI=%s dBm; last scanner=%s; "
-                "last source=%s; watched addresses=%d)",
-                tracker["name"], current - seen if seen is not None else 0.0,
-                tracker["timeout"], tracker["counts"]["target_matches"],
-                tracker["last_rssi"], tracker["last_scanner"],
-                tracker["last_source_kind"],
-                sum(1 for w in self._address_watches.values()
-                    if w["canonical_id"] == tracker["google_device_id"]),
-            )
-            self._write_tracker(tracker, current)
+            if tracker["presence_state"] and not (
+                seen is not None and (current - seen) <= tracker["timeout"]
+            ):
+                tracker["presence_state"] = False
+                changed = True
+                _LOGGER.warning(
+                    "Find Hub BLE presence: %s is now AWAY (last matched %.1fs ago; "
+                    "timeout=%ss; total matches=%d; last RSSI=%s dBm; last scanner=%s; "
+                    "last source=%s; watched addresses=%d)",
+                    tracker["name"], current - seen if seen is not None else 0.0,
+                    tracker["timeout"], tracker["counts"]["target_matches"],
+                    tracker["last_rssi"], tracker["last_scanner"],
+                    tracker["last_source_kind"],
+                    sum(1 for w in self._address_watches.values()
+                        if w["canonical_id"] == tracker["google_device_id"]),
+                )
+
+            # Also refresh attributes of AWAY trackers now and then.
+            if changed or current - tracker["last_write"] >= _ATTRIBUTE_REFRESH_INTERVAL:
+                self._write_tracker(tracker, current)
+
+        if current - self._last_diagnostic_write >= _ATTRIBUTE_REFRESH_INTERVAL:
+            self._write_diagnostics(current)
+
+    def tracker_diagnostics(self, tracker):
+        return {
+            "watched_addresses": sum(
+                1 for w in self._address_watches.values()
+                if w["canonical_id"] == tracker["google_device_id"]
+            ),
+        }

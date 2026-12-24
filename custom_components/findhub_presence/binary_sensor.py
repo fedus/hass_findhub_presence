@@ -11,35 +11,15 @@ from homeassistant.components.binary_sensor import (
 from .const import DOMAIN
 from .coordinator import monotonic_to_wall
 
-# Diagnostic attributes change on almost every write. Keep them visible in the
-# UI but out of the recorder database.
-_DIAGNOSTIC_ATTRIBUTES = frozenset({
+# These change on almost every write. Keep them visible in the UI but out of
+# the recorder database.
+_VOLATILE_ATTRIBUTES = frozenset({
     "last_seen",
     "last_rssi",
     "last_scanner",
     "last_source",
-    "packet_callbacks",
-    "packet_matches",
-    "address_watches",
-    "packet_watch_supported",
     "target_match_count",
-    "target_matches",
-    "advertisements",
-    "service_data_blocks",
-    "feaa_service_data_blocks",
-    "valid_fmdn_frames",
-    "invalid_or_unrecognised_frames",
-    "resolver_no_match",
-    "resolver_matches",
-    "resolver_errors",
-    "resolver_unavailable",
-    "cache_recovery_entries",
-    "cache_recovery_matches",
-    "duplicate_advertisements_skipped",
-    "stale_cache_entries_skipped",
-    "last_event",
-    "last_frame_type",
-    "last_payload_length",
+    "watched_addresses",
 })
 
 
@@ -59,7 +39,7 @@ class FindHubPresenceSensor(BinarySensorEntity):
     _attr_has_entity_name = True
     _attr_should_poll = False
     _attr_device_class = BinarySensorDeviceClass.PRESENCE
-    _unrecorded_attributes = _DIAGNOSTIC_ATTRIBUTES
+    _unrecorded_attributes = _VOLATILE_ATTRIBUTES
 
     def __init__(self, coordinator, tracker):
         self.coordinator = coordinator
@@ -86,13 +66,12 @@ class FindHubPresenceSensor(BinarySensorEntity):
             "googlefindmy_entity_id": self.tracker["entity_id"],
             "timeout_seconds": self.tracker["timeout"],
             "source": "local_ble",
-            # Refreshed on HOME/AWAY changes and at most every 5 minutes while
-            # HOME, so it can lag the latest advertisement by up to 5 minutes.
+            # Refreshed on state changes and at least every 5 minutes, so it
+            # can lag the latest advertisement by up to 5 minutes.
             "last_seen": datetime.fromtimestamp(monotonic_to_wall(seen), timezone.utc).isoformat() if seen is not None else None,
             "last_rssi": self.tracker.get("last_rssi"),
             "last_scanner": self.tracker.get("last_scanner"),
             "last_source": self.tracker.get("last_source_kind"),
             "target_match_count": self.tracker["counts"]["target_matches"],
-            **self.coordinator.diagnostics,
-            **self.tracker["counts"],
+            **self.coordinator.tracker_diagnostics(self.tracker),
         }

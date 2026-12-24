@@ -79,15 +79,22 @@ from the recorder.
 
 ## Diagnostics
 
-Each sensor exposes privacy-safe counters such as `advertisements`,
-`feaa_service_data_blocks`, `valid_fmdn_frames`, `resolver_no_match`,
-`resolver_matches`, `resolver_errors`, `cache_recovery_entries`,
-`cache_recovery_matches`, `duplicate_advertisements_skipped`,
-`stale_cache_entries_skipped`, `resolver_unavailable`, `packet_callbacks`, `packet_matches`,
-`address_watches`, `packet_watch_supported`, `target_matches`, `last_seen`, `last_scanner`
-(the proxy that delivered the latest sighting) and `last_source` (`live`, `packet` or `HA cache`).
-These attributes refresh at most every 5 minutes while a tracker is HOME (and on every
-HOME/AWAY change), so they can lag the latest advertisement.
+Each presence sensor shows its own values: `last_seen`, `last_rssi`,
+`last_scanner` (the proxy that delivered the latest sighting), `last_source`
+(`live`, `packet` or `HA cache`), `target_match_count` and `watched_addresses`.
+
+Counters shared by all trackers are on a separate diagnostic sensor,
+**Resolved FMDN frames**, on the *Find Hub BLE Presence* device. Its state is
+the number of FMDN frames resolved to any device; its attributes include
+`advertisements`, `feaa_service_data_blocks`, `valid_fmdn_frames`,
+`resolver_no_match`, `resolver_matches`, `resolver_errors`, `resolver_unavailable`,
+`cache_recovery_entries`, `cache_recovery_matches`,
+`duplicate_advertisements_skipped`, `stale_cache_entries_skipped`,
+`packet_callbacks`, `packet_matches`, `address_watches` and
+`packet_watch_supported`.
+
+All of these refresh on every HOME/AWAY change and at least every 5 minutes, so
+they can lag the latest advertisement. They are excluded from the recorder.
 No raw EIDs or Bluetooth addresses are exposed or logged.
 
 For debug logs, merge this into the existing `logger:` section in
@@ -163,6 +170,11 @@ preserved during migration where possible.
 - Fix flapping HOME/AWAY with trackers in steady range. An unchanged FMDN frame never re-fires Home Assistant's normal Bluetooth callback, so presence was in practice kept alive only by the 30 s cache check, which only sees the copy from the scanner that currently owns the address. When that scanner missed the tag for 90 s, the tracker went AWAY even if other proxies heard it. Resolved addresses are now watched packet by packet from every scanner (when Home Assistant provides `async_register_advertisement_callback`).
 - Cache fallback interval lowered from 30 s to 10 s.
 - New diagnostics: `last_scanner`, `last_source`, packet counters. The HOME/AWAY log lines now name the scanner, the source and how long the tracker had been silent.
+
+### v0.6.8
+- Integration icon, shipped in the integration's `brand` folder.
+- Counters shared by all trackers move to a separate diagnostic sensor (*Resolved FMDN frames*); presence sensors only show per-tracker values.
+- Presence sensors refresh their attributes at least every 5 minutes, AWAY ones included (previously an AWAY sensor's attributes stayed frozen at the last state change).
 
 ## Releasing
 
