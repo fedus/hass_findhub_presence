@@ -20,7 +20,6 @@ _VOLATILE_ATTRIBUTES = frozenset({
     "last_source",
     "target_match_count",
     "watched_addresses",
-    "recent_scanners",
 })
 
 
@@ -54,12 +53,6 @@ class FindHubPresenceSensor(BinarySensorEntity):
             "manufacturer": "Google Find Hub",
             "model": "FMDN-compatible tracker",
         }
-
-    @property
-    def available(self):
-        # Unavailable while every scanner that recently heard this tracker is
-        # disconnected from Home Assistant: AWAY would be a guess.
-        return self.coordinator.tracker_available(self.tracker)
 
     @property
     def is_on(self):
