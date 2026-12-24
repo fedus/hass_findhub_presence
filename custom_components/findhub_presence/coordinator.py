@@ -23,11 +23,10 @@ _CACHE_RECOVERY_INTERVAL = 10
 _EXPIRY_CHECK_INTERVAL = 5
 _SEEN_ADVERTISEMENT_TTL = 600
 _SEEN_ADVERTISEMENT_MAX = 2000
-# While a tracker stays HOME, its attributes (last_seen, RSSI, counters) are
-# refreshed at most this often. HOME/AWAY transitions are always written
-# immediately. Every write is a recorder row, so this bounds recorder load to
-# one row per tracker per interval instead of one per advertisement.
-_ATTRIBUTE_REFRESH_INTERVAL = 300
+# Presence sensors are written only on HOME/AWAY transitions: every write is
+# a recorder row. Live per-tracker values are in the diagnostics download.
+# The (disabled-by-default) diagnostics sensor refreshes this often.
+_DIAGNOSTIC_SENSOR_INTERVAL = 300
 # Addresses of resolved trackers are watched packet by packet (see
 # _watch_address). FMDN trackers rotate their address with the EID (about
 # every 17 minutes), so a watch is dropped once its address has been silent
@@ -116,7 +115,7 @@ class FindHubPresence:
             record["last_scanner"] = None
             record["last_source_kind"] = None
             record["last_match_log"] = 0.0
-            record["last_write"] = 0.0
+            record["last_write"] = float("-inf")
             # False until a fresh, resolved advertisement is seen. The
             # entity's is_on reads this flag, so the published state and the
             # HOME/AWAY log lines can never disagree.
@@ -142,7 +141,7 @@ class FindHubPresence:
         )
         self._scanner_by_source = getattr(bluetooth, "async_scanner_by_source", None)
         self._diagnostic_entities = []
-        self._last_diagnostic_write = 0.0
+        self._last_diagnostic_write = float("-inf")
 
     # ------------------------------------------------------------------ setup
 
@@ -426,9 +425,6 @@ class FindHubPresence:
             )
             tracker["last_match_log"] = observed_at
 
-        if current - tracker["last_write"] >= _ATTRIBUTE_REFRESH_INTERVAL:
-            self._write_tracker(tracker, current)
-
     def _watch_address(self, address, canonical_id, payload, current):
         """Receive every packet from a resolved tracker address.
 
@@ -558,17 +554,44 @@ class FindHubPresence:
                         if w["canonical_id"] == tracker["google_device_id"]),
                 )
 
-            # Also refresh attributes of AWAY trackers now and then.
-            if changed or current - tracker["last_write"] >= _ATTRIBUTE_REFRESH_INTERVAL:
+            if changed:
                 self._write_tracker(tracker, current)
 
-        if current - self._last_diagnostic_write >= _ATTRIBUTE_REFRESH_INTERVAL:
+        if current - self._last_diagnostic_write >= _DIAGNOSTIC_SENSOR_INTERVAL:
             self._write_diagnostics(current)
 
-    def tracker_diagnostics(self, tracker):
+    def diagnostics_snapshot(self):
+        """Live values for Home Assistant's diagnostics download.
+
+        Contains no EIDs, payloads or Bluetooth addresses.
+        """
+        current = time.monotonic()
+        trackers = []
+        for tracker in self.trackers.values():
+            seen = tracker["last_seen"]
+            trackers.append({
+                "google_device_id": tracker["google_device_id"],
+                "name": tracker["name"],
+                "entity_id": tracker["entity_id"],
+                "timeout_seconds": tracker["timeout"],
+                "home": bool(tracker["presence_state"]),
+                "last_seen_age_seconds": round(current - seen, 1) if seen is not None else None,
+                "last_rssi": tracker["last_rssi"],
+                "last_scanner": tracker["last_scanner"],
+                "last_source": tracker["last_source_kind"],
+                "target_matches": tracker["counts"]["target_matches"],
+                "watched_addresses": sum(
+                    1 for w in self._address_watches.values()
+                    if w["canonical_id"] == tracker["google_device_id"]
+                ),
+                "entities_added": sum(
+                    1 for e in tracker["entities"] if getattr(e, "hass", None) is not None
+                ),
+            })
         return {
-            "watched_addresses": sum(
-                1 for w in self._address_watches.values()
-                if w["canonical_id"] == tracker["google_device_id"]
-            ),
+            "counters": self.diagnostics,
+            "resolver_accepts_observed_at": self._resolver_observed_at,
+            "resolver_available": self._resolver() is not None,
+            "cache_recovery_interval_seconds": _CACHE_RECOVERY_INTERVAL,
+            "trackers": trackers,
         }

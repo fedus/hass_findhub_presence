@@ -23,5 +23,5 @@
   "issue_tracker": "https://github.com/fedus/hass_findhub_presence/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.6.8"
+  "version": "0.6.9"
 }

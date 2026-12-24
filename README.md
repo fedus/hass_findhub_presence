@@ -73,28 +73,33 @@ observations are suppressed. The listener only receives advertisements carrying 
 service data and is passive because FMDN EIDs are carried in the advertisement
 itself; scan responses are not needed.
 
-State is written on every HOME/AWAY transition and, while a tracker stays HOME, at
-most every 5 minutes to refresh its attributes. Diagnostic attributes are excluded
-from the recorder.
+Presence sensors are written only on HOME/AWAY transitions, so every recorder row
+is a real change. Debug information lives in the diagnostics download and in an
+optional diagnostic sensor that is disabled by default.
 
 ## Diagnostics
 
-Each presence sensor shows its own values: `last_seen`, `last_rssi`,
-`last_scanner` (the proxy that delivered the latest sighting), `last_source`
-(`live`, `packet` or `HA cache`), `target_match_count` and `watched_addresses`.
+Kept out of the way while everything works:
 
-Counters shared by all trackers are on a separate diagnostic sensor,
-**Resolved FMDN frames**, on the *Find Hub BLE Presence* device. Its state is
-the number of FMDN frames resolved to any device; its attributes include
-`advertisements`, `feaa_service_data_blocks`, `valid_fmdn_frames`,
-`resolver_no_match`, `resolver_matches`, `resolver_errors`, `resolver_unavailable`,
-`cache_recovery_entries`, `cache_recovery_matches`,
-`duplicate_advertisements_skipped`, `stale_cache_entries_skipped`,
-`packet_callbacks`, `packet_matches`, `address_watches` and
-`packet_watch_supported`.
+- **Presence sensors** carry only stable attributes: `google_device_id`,
+  `googlefindmy_entity_id`, `timeout_seconds` and `last_seen`, which is updated
+  with each HOME/AWAY change (when AWAY, it is when the tracker was last heard).
+- **Download diagnostics** (Settings → Devices & services → Find Hub BLE
+  Presence → ⋮ → Download diagnostics) gives the live picture: every counter,
+  and per tracker the age of the last sighting, RSSI, scanner, source
+  (`live`, `packet` or `HA cache`), match count and watched addresses. Tracker
+  IDs, names and entity IDs are redacted, so the file can be attached to an
+  issue.
+- **Resolved FMDN frames** is a diagnostic sensor on the *Find Hub BLE
+  Presence* device, disabled by default. Once enabled, it refreshes every
+  5 minutes with the shared counters (`advertisements`, `valid_fmdn_frames`,
+  `resolver_no_match`, `resolver_matches`, `resolver_errors`,
+  `resolver_unavailable`, `cache_recovery_entries`, `cache_recovery_matches`,
+  `duplicate_advertisements_skipped`, `stale_cache_entries_skipped`,
+  `packet_callbacks`, `packet_matches`, `address_watches`,
+  `packet_watch_supported`) as attributes excluded from the recorder. It keeps
+  no long-term statistics.
 
-All of these refresh on every HOME/AWAY change and at least every 5 minutes, so
-they can lag the latest advertisement. They are excluded from the recorder.
 No raw EIDs or Bluetooth addresses are exposed or logged.
 
 For debug logs, merge this into the existing `logger:` section in
@@ -175,6 +180,11 @@ preserved during migration where possible.
 - Integration icon, shipped in the integration's `brand` folder.
 - Counters shared by all trackers move to a separate diagnostic sensor (*Resolved FMDN frames*); presence sensors only show per-tracker values.
 - Presence sensors refresh their attributes at least every 5 minutes, AWAY ones included (previously an AWAY sensor's attributes stayed frozen at the last state change).
+
+### v0.6.9
+- Presence sensors are written only on HOME/AWAY changes again (the 5-minute attribute refresh added in v0.6.8 is removed), so the recorder stores one row per real change. Their attributes are reduced to stable values plus `last_seen` as of the last change; `last_rssi`, `last_scanner`, `last_source`, `target_match_count` and `watched_addresses` move to the diagnostics download.
+- New **Download diagnostics** support with live per-tracker values and all counters; identifiers and names are redacted.
+- The *Resolved FMDN frames* diagnostic sensor is disabled by default and no longer keeps long-term statistics.
 
 ## Releasing
 

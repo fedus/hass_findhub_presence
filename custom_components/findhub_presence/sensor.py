@@ -1,7 +1,7 @@
 """Integration-wide BLE diagnostics sensor."""
 from __future__ import annotations
 
-from homeassistant.components.sensor import SensorEntity, SensorStateClass
+from homeassistant.components.sensor import SensorEntity
 from homeassistant.const import EntityCategory
 from homeassistant.helpers.device_registry import DeviceEntryType
 
@@ -20,14 +20,15 @@ class FindHubDiagnosticsSensor(SensorEntity):
     """Counters shared by all trackers: one listener, one resolver pipeline.
 
     State: number of FMDN frames the resolver matched to any device.
-    Refreshed every 5 minutes. The counters are attributes and kept out of
-    the recorder.
+    Disabled by default; once enabled it refreshes every 5 minutes. The
+    counters are attributes and kept out of the recorder.
     """
 
     _attr_has_entity_name = True
     _attr_should_poll = False
     _attr_entity_category = EntityCategory.DIAGNOSTIC
-    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    # Debug entity: off unless the user enables it, and no long-term statistics.
+    _attr_entity_registry_enabled_default = False
     _attr_native_unit_of_measurement = "frames"
     _attr_icon = "mdi:radar"
     _unrecorded_attributes = DIAGNOSTIC_KEYS
