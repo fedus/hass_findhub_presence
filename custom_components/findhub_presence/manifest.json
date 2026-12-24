@@ -4,10 +4,16 @@
   "after_dependencies": [
     "googlefindmy"
   ],
+  "categories": [
+    "presence_location.trackers"
+  ],
   "codeowners": [
     "@fedus"
   ],
   "config_flow": true,
+  "connectivity": [
+    "bluetooth"
+  ],
   "dependencies": [
     "bluetooth"
   ],
